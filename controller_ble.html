@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Drone BLE Controller</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,sans-serif;background:#0f0f0f;color:#e0e0e0;min-height:100vh;padding:14px;user-select:none;-webkit-tap-highlight-color:transparent}
+  h1{text-align:center;font-size:17px;color:#fff;margin-bottom:4px}
+  #status-bar{text-align:center;font-size:12px;color:#888;margin-bottom:14px}
+  #status-bar span{font-weight:600}
+  #status-bar.connected span{color:#4ade80}
+  #status-bar.error span{color:#f87171}
+
+  .card{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:12px;padding:12px;margin-bottom:10px}
+  .card-title{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#555;margin-bottom:9px}
+
+  #btn-connect{display:block;width:100%;padding:12px;background:#2563eb;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:600;cursor:pointer;margin-bottom:10px;transition:background .15s}
+  #btn-connect:active{background:#1d4ed8}
+  #btn-connect.connected{background:#16a34a}
+  #btn-connect.connecting{background:#854d0e}
+
+  .slider-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .slider-row label{font-size:12px;color:#aaa;width:76px;flex-shrink:0}
+  .slider-row input[type=range]{flex:1;accent-color:#2563eb;height:20px}
+  .slider-row .val{font-size:13px;font-weight:600;width:40px;text-align:right;color:#fff}
+
+  .dpad{display:grid;grid-template-columns:repeat(3,68px);grid-template-rows:repeat(3,68px);gap:6px;justify-content:center}
+  .dpad-btn{border:none;border-radius:12px;font-size:24px;cursor:pointer;background:#252525;color:#fff;transition:background .1s,transform .08s;display:flex;align-items:center;justify-content:center;touch-action:none}
+  .dpad-btn:active,.dpad-btn.pressed{background:#3b82f6;transform:scale(.93)}
+  .dpad-btn.stop-btn{background:#3d1212;font-size:15px;font-weight:700;color:#f87171}
+  .dpad-btn.stop-btn:active{background:#ef4444;color:#fff}
+
+  .yaw-row{display:flex;gap:8px;justify-content:center;margin-top:10px}
+  .yaw-btn{flex:1;padding:11px 0;border:none;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;background:#252525;color:#c4b5fd;transition:background .1s}
+  .yaw-btn:active{background:#7c3aed;color:#fff}
+
+  .action-row{display:flex;gap:8px}
+  .action-btn{flex:1;padding:12px;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;transition:background .1s}
+  .arm-btn{background:#422006;color:#fde68a}
+  .arm-btn:active{background:#92400e}
+  .arm-btn.armed{background:#14532d;color:#bbf7d0}
+  .kill-btn{background:#3d1212;color:#fecaca}
+  .kill-btn:active{background:#dc2626;color:#fff}
+
+  #log{font-size:11px;color:#555;font-family:monospace;max-height:72px;overflow-y:auto;background:#111;border-radius:8px;padding:8px}
+  #log div{margin-bottom:2px}
+  #log div.ok{color:#4ade80}
+  #log div.err{color:#f87171}
+  #log div.info{color:#60a5fa}
+</style>
+</head>
+<body>
+
+<h1>🚁 Drone BLE Controller</h1>
+<div id="status-bar">Status: <span id="status-text">Disconnected</span></div>
+
+<button id="btn-connect" onclick="connectBLE()">Connect via BLE</button>
+
+<div class="card">
+  <div class="card-title">ESC Control</div>
+  <div class="action-row">
+    <button class="action-btn arm-btn" id="btn-arm" onclick="armESC()">⚡ ARM ESC</button>
+    <button class="action-btn kill-btn" onclick="killESC()">🛑 KILL</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Power</div>
+  <div class="slider-row">
+    <label>Throttle</label>
+    <input type="range" id="throttle" min="0" max="100" value="0" step="1" oninput="onThrottle(this.value)">
+    <div class="val" id="throttle-val">0%</div>
+  </div>
+  <div class="slider-row">
+    <label>DC Speed</label>
+    <input type="range" id="dcspeed" min="0" max="255" value="180" step="1" oninput="onDCSpeed(this.value)">
+    <div class="val" id="dcspeed-val">180</div>
+  </div>
+  <div class="slider-row">
+    <label>Servo</label>
+    <input type="range" id="servo" min="45" max="135" value="90" step="1" oninput="onServo(this.value)">
+    <div class="val" id="servo-val">90°</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Direction</div>
+  <div class="dpad">
+    <div></div>
+    <button class="dpad-btn" id="btn-fwd">▲</button>
+    <div></div>
+    <button class="dpad-btn" id="btn-left">◄</button>
+    <button class="dpad-btn stop-btn" id="btn-stop" onclick="sendCmd('STOP')">STOP</button>
+    <button class="dpad-btn" id="btn-right">►</button>
+    <div></div>
+    <button class="dpad-btn" id="btn-bwd">▼</button>
+    <div></div>
+  </div>
+  <div class="yaw-row">
+    <button class="yaw-btn" onclick="sendCmd('YAW_L')">↺ Yaw L</button>
+    <button class="yaw-btn" onclick="sendCmd('YAW_C')">⊙ Center</button>
+    <button class="yaw-btn" onclick="sendCmd('YAW_R')">↻ Yaw R</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Log</div>
+  <div id="log"></div>
+</div>
+
+<script>
+// ── BLE UUIDs (Nordic UART Service) ──────────────────────────
+const SVC_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const TX_UUID  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // ESP32 → phone (notify)
+const RX_UUID  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // phone → ESP32 (write)
+
+let rxChar = null;
+let armed  = false;
+let sliderTimers = {};
+
+// ── Connect ───────────────────────────────────────────────────
+async function connectBLE() {
+  if (!navigator.bluetooth) {
+    logMsg('Web Bluetooth not supported. Use Chrome on Android or desktop.', 'err');
+    return;
+  }
+  try {
+    setStatus('Scanning…', 'connecting');
+    document.getElementById('btn-connect').textContent = 'Connecting…';
+    document.getElementById('btn-connect').className = 'connecting';
+
+    // FIX: Combined the filters object correctly to allow a flawless browser scan trigger
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [
+        { name: 'DroneESP32', services: [SVC_UUID] }
+      ],
+      optionalServices: [SVC_UUID, SVC_UUID.toUpperCase()]
+    });
+
+    logMsg('Found ' + device.name + ', connecting…', 'info');
+    device.addEventListener('gattserverdisconnected', onDisconnect);
+
+    const server  = await device.gatt.connect();
+    
+    let service;
+    try {
+      service = await server.getPrimaryService(SVC_UUID);
+    } catch(err) {
+      service = await server.getPrimaryService(SVC_UUID.toUpperCase());
+    }
+
+    let txChar;
+    try {
+      txChar = await service.getCharacteristic(TX_UUID);
+    } catch(err) {
+      txChar = await service.getCharacteristic(TX_UUID.toUpperCase());
+    }
+    
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged', onBLEReceive);
+
+    try {
+      rxChar = await service.getCharacteristic(RX_UUID);
+    } catch(err) {
+      rxChar = await service.getCharacteristic(RX_UUID.toUpperCase());
+    }
+
+    document.getElementById('btn-connect').textContent = '✓ Connected';
+    document.getElementById('btn-connect').className = 'connected';
+    setStatus('Connected to ' + device.name, 'connected');
+    logMsg('BLE connected!', 'ok');
+  } catch(e) {
+    document.getElementById('btn-connect').textContent = 'Connect via BLE';
+    document.getElementById('btn-connect').className = '';
+    setStatus('Error', 'error');
+    logMsg('BLE error: ' + e.message, 'err');
+  }
+}
+
+function onDisconnect() {
+  rxChar = null;
+  document.getElementById('btn-connect').textContent = 'Reconnect BLE';
+  document.getElementById('btn-connect').className = '';
+  setStatus('Disconnected', 'error');
+  logMsg('Disconnected', 'err');
+}
+
+function onBLEReceive(event) {
+  const val = new TextDecoder().decode(event.target.value).trim();
+  if (val) logMsg('← ' + val, 'ok');
+}
+
+// ── Send ──────────────────────────────────────────────────────
+async function sendCmd(cmd) {
+  if (!rxChar) { logMsg('Not connected', 'err'); return; }
+  try {
+    const data = new TextEncoder().encode(cmd + '\n');
+    if (typeof rxChar.writeValueWithoutResponse === 'function') {
+      await rxChar.writeValueWithoutResponse(data);
+    } else {
+      await rxChar.writeValue(data);
+    }
+    logMsg('→ ' + cmd);
+  } catch(e) {
+    logMsg('Send error: ' + e.message, 'err');
+  }
+}
+
+// ── ESC ───────────────────────────────────────────────────────
+async function armESC() {
+  await sendCmd('ARM');
+  armed = true;
+  const btn = document.getElementById('btn-arm');
+  btn.textContent = '✓ ARMED';
+  btn.classList.add('armed');
+  logMsg('ARM sent — listen for ESC beeps', 'info');
+}
+
+async function killESC() {
+  document.getElementById('throttle').value = 0;
+  document.getElementById('throttle-val').textContent = '0%';
+  await sendCmd('T:0');
+  logMsg('KILL — throttle zeroed', 'err');
+}
+
+// ── Sliders ───────────────────────────────────────────────────
+function onThrottle(v) {
+  document.getElementById('throttle-val').textContent = v + '%';
+  clearTimeout(sliderTimers.t);
+  sliderTimers.t = setTimeout(() => sendCmd('T:' + v), 60);
+}
+function onDCSpeed(v) {
+  document.getElementById('dcspeed-val').textContent = v;
+  clearTimeout(sliderTimers.dc);
+  sliderTimers.dc = setTimeout(() => sendCmd('DC:' + v), 80);
+}
+function onServo(v) {
+  document.getElementById('servo-val').textContent = v + '°';
+  clearTimeout(sliderTimers.s);
+  sliderTimers.s = setTimeout(() => sendCmd('S:' + v), 60);
+}
+
+// ── D-pad: hold to move, release to stop ─────────────────────
+function bindDpad(id, cmd) {
+  const btn = document.getElementById(id);
+  const press = (e) => { e.preventDefault(); btn.classList.add('pressed'); sendCmd(cmd); };
+  const release = (e) => { e.preventDefault(); btn.classList.remove('pressed'); sendCmd('STOP'); };
+  btn.addEventListener('touchstart', press,   { passive: false });
+  btn.addEventListener('touchend',   release, { passive: false });
+  btn.addEventListener('mousedown',  press);
+  btn.addEventListener('mouseup',    release);
+  btn.addEventListener('mouseleave', release);
+}
+bindDpad('btn-fwd',   'FWD');
+bindDpad('btn-bwd',   'BWD');
+bindDpad('btn-left',  'LEFT');
+bindDpad('btn-right', 'RIGHT');
+
+// ── UI helpers ────────────────────────────────────────────────
+function setStatus(msg, cls) {
+  document.getElementById('status-text').textContent = msg;
+  document.getElementById('status-bar').className = cls || '';
+}
+function logMsg(msg, type) {
+  const log = document.getElementById('log');
+  const d = document.createElement('div');
+  d.textContent = '[' + new Date().toLocaleTimeString() + '] ' + msg;
+  if (type) d.classList.add(type);
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+</script>
+</body>
+</html>
